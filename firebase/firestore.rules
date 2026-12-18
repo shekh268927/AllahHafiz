@@ -1,0 +1,63 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isSignedIn() {
+      return request.auth != null;
+    }
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+    function isAdmin() {
+      return isSignedIn() && request.auth.token.role == 'admin';
+    }
+    function isModerator() {
+      return isSignedIn() && (request.auth.token.role == 'moderator' || request.auth.token.role == 'admin');
+    }
+
+    // Immutable Master Quran Data (Read-only for users, writable only by Admin/backend)
+    match /quran_master/{document=**} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    // User Profiles & Private Research Workspace
+    match /users/{uid} {
+      allow read: if isSignedIn();
+      allow create, update, delete: if isOwner(uid) || isAdmin();
+
+      match /private_research/{docId} {
+        allow read, write: if isOwner(uid);
+      }
+      match /word_edits/{wordKey} {
+        allow read, write: if isOwner(uid);
+      }
+      match /bookmarks/{ayahKey} {
+        allow read, write: if isOwner(uid);
+      }
+    }
+
+    // Correction Submissions (Users submit; only Admins approve/reject)
+    match /correction_submissions/{submissionId} {
+      allow create: if isSignedIn();
+      allow read: if isSignedIn() && (resource.data.submittedBy == request.auth.uid || isAdmin());
+      allow update, delete: if isAdmin();
+    }
+
+    // Discussion Groups (Moderated by Admin/Moderator)
+    match /groups/{groupId} {
+      allow read: if isSignedIn();
+      allow create, update, delete: if isModerator();
+
+      match /messages/{messageId} {
+        allow read, create: if isSignedIn();
+        allow delete: if isModerator() || resource.data.senderId == request.auth.uid;
+      }
+    }
+
+    // Administrative Audit Logs
+    match /audit_logs/{logId} {
+      allow read, create: if isAdmin();
+      allow update, delete: if false;
+    }
+  }
+}
